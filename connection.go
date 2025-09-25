@@ -2705,6 +2705,11 @@ func (c *Conn) NextConnection(ctx context.Context) (*Conn, error) {
 	return c, nil
 }
 
+func (c *Conn) Ping() {
+	c.framer.QueueControlFrame(&wire.PingFrame{})
+	c.scheduleSending()
+}
+
 // estimateMaxPayloadSize estimates the maximum payload size for short header packets.
 // It is not very sophisticated: it just subtracts the size of header (assuming the maximum
 // connection ID length), and the size of the encryption tag.

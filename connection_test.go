@@ -1334,6 +1334,80 @@ func TestConnection0RTTTransportParameters(t *testing.T) {
 	}
 }
 
+func TestConnectionPing(t *testing.T) {
+	mockCtrl := gomock.NewController(t)
+	sph := mockackhandler.NewMockSentPacketHandler(mockCtrl)
+	tc := newServerTestConnection(t,
+		mockCtrl,
+		nil,
+		false,
+		connectionOptSentPacketHandler(sph),
+		connectionOptHandshakeConfirmed(),
+	)
+
+	// Set up expectations for packet handling
+	sph.EXPECT().SendMode(gomock.Any()).Return(ackhandler.SendAny).AnyTimes()
+	sph.EXPECT().ECNMode(gomock.Any()).Return(protocol.ECNNon).AnyTimes()
+	sph.EXPECT().GetLossDetectionTimeout().Return(time.Now().Add(time.Hour)).AnyTimes()
+
+	// Track if a packet with PING frame is created
+	var pingFrameSent bool
+
+	// Mock AppendPacket to capture packets with PING frames
+	tc.packer.EXPECT().AppendPacket(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+		func(buf *packetBuffer, maxPacketSize protocol.ByteCount, now time.Time, v protocol.Version) (shortHeaderPacket, error) {
+			// Call the framer to get any queued frames
+			frames, _, _ := tc.conn.framer.Append(nil, nil, protocol.MaxByteCount, now, v)
+			if len(frames) > 0 {
+				for _, frame := range frames {
+					if _, isPing := frame.Frame.(*wire.PingFrame); isPing {
+						pingFrameSent = true
+						// Return a packet containing the PING frame
+						return shortHeaderPacket{
+							Frames: []ackhandler.Frame{frame},
+						}, nil
+					}
+				}
+				// Return packet with other frames if no PING
+				return shortHeaderPacket{
+					Frames: frames,
+				}, nil
+			}
+			return shortHeaderPacket{}, errNothingToPack
+		},
+	).AnyTimes()
+
+	// Set up expectation for packet sending
+	sph.EXPECT().SentPacket(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
+	tc.sendConn.EXPECT().Write(gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes()
+
+	// Start the connection
+	errChan := make(chan error, 1)
+	go func() { errChan <- tc.conn.run() }()
+
+	// Allow connection to initialize
+	time.Sleep(scaleDuration(10 * time.Millisecond))
+
+	// Trigger the Ping function
+	tc.conn.Ping()
+
+	// Allow time for processing
+	time.Sleep(scaleDuration(50 * time.Millisecond))
+
+	// Verify the PING frame was sent
+	require.True(t, pingFrameSent, "PING frame was not sent")
+
+	// Test teardown
+	tc.connRunner.EXPECT().Remove(gomock.Any()).AnyTimes()
+	tc.conn.destroy(nil)
+	select {
+	case err := <-errChan:
+		require.NoError(t, err)
+	case <-time.After(time.Second):
+		t.Fatal("timeout")
+	}
+}
+
 func TestConnectionReceivePrioritization(t *testing.T) {
 	t.Run("handshake complete", func(t *testing.T) {
 		events := testConnectionReceivePrioritization(t, true, 5)
