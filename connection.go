@@ -843,6 +843,11 @@ func (c *Conn) ConnectionStats() ConnectionStats {
 	}
 }
 
+// Ping sends a PING frame to the peer.
+func (c *Conn) Ping() {
+	c.queueControlFrame(&wire.PingFrame{})
+}
+
 // Time when the connection should time out
 func (c *Conn) nextIdleTimeoutTime() monotime.Time {
 	idleTimeout := max(c.idleTimeout, c.rttStats.PTO(true)*3)

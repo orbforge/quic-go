@@ -1521,6 +1521,20 @@ func TestConnection0RTTTransportParameters(t *testing.T) {
 	}
 }
 
+func TestConnectionPing(t *testing.T) {
+	tc := newServerTestConnection(t, gomock.NewController(t), nil, false)
+
+	tc.conn.Ping()
+
+	frames, _, _ := tc.conn.framer.Append(nil, nil, protocol.MaxByteCount, monotime.Now(), protocol.Version1)
+	require.Contains(t, frames, ackhandler.Frame{Frame: &wire.PingFrame{}})
+	select {
+	case <-tc.conn.sendingScheduled:
+	default:
+		t.Fatal("expected sending to be scheduled")
+	}
+}
+
 func TestConnectionReceivePrioritization(t *testing.T) {
 	for _, handshakeComplete := range []bool{true, false} {
 		t.Run(fmt.Sprintf("handshake complete: %t", handshakeComplete), func(t *testing.T) {
